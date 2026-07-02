@@ -1,0 +1,27 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Generated demo/runtime data
+examples/data/
+server/data/
+*.keras
+*.tflite
+*.pt
+*.pt2
+*.h5
+*.db
+mlruns/
+artifacts/
+logs/
+*.log
+
+# Local tooling
+.vscode/
+.idea/
+.DS_Store
