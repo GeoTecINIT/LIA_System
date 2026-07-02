@@ -1,0 +1,61 @@
+services:
+  mqtt-broker:
+    image: eclipse-mosquitto:2
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./docker/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  server:
+    build:
+      context: .
+      dockerfile: docker/server.Dockerfile
+    depends_on:
+      - mqtt-broker
+    environment:
+      CLUSTER_ID: cluster1
+      MQTT_BROKER_HOST: mqtt-broker
+      MQTT_BROKER_PORT: "1883"
+      SERVER_DATA_DIR: /app/server/data
+      ROUND_TIMEOUT_SEC: "45"
+      TRAINING_INTERVAL_MINUTES: "1"
+      LOCAL_EPOCHS: "1"
+      BATCH_SIZE: "32"
+      MIN_CLIENTS: "2"
+      MLFLOW_TRACKING_URI: ""
+    volumes:
+      - ./server/data:/app/server/data
+
+  client-1:
+    build:
+      context: .
+      dockerfile: docker/client.Dockerfile
+    depends_on:
+      - mqtt-broker
+      - server
+    environment:
+      SENSOR_ID: client-1
+      CLUSTER_ID: cluster1
+      MQTT_BROKER_HOST: mqtt-broker
+      MQTT_BROKER_PORT: "1883"
+      TRAINING_STRIDE: "8"
+      TRAINING_MAX_READINGS: "1200"
+    volumes:
+      - ./examples/data/client-1:/app/data
+
+  client-2:
+    build:
+      context: .
+      dockerfile: docker/client.Dockerfile
+    depends_on:
+      - mqtt-broker
+      - server
+    environment:
+      SENSOR_ID: client-2
+      CLUSTER_ID: cluster1
+      MQTT_BROKER_HOST: mqtt-broker
+      MQTT_BROKER_PORT: "1883"
+      TRAINING_STRIDE: "8"
+      TRAINING_MAX_READINGS: "1200"
+    volumes:
+      - ./examples/data/client-2:/app/data

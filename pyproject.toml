@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lia-system"
+version = "0.1.0"
+description = "Federated learning runtime for communities of interest."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+  { name = "LIA_System contributors" }
+]
+dependencies = [
+  "paho-mqtt>=1.6",
+  "docker>=7.0",
+  "tensorflow>=2.15",
+  "keras>=3.0",
+  "numpy<2.0",
+  "pandas>=2.0",
+  "scikit-learn>=1.0",
+  "mlflow>=2.0",
+  "requests>=2.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
