@@ -1,3 +1,9 @@
+"""Tests for the optional HTTP sensor-history provider.
+
+``requests.get`` is monkeypatched throughout, so the suite never performs network
+I/O. The tests pin the two things an integrator depends on: the exact URL and
+query parameters sent to their API, and how tolerantly the response is parsed.
+"""
 from __future__ import annotations
 
 import pytest
@@ -11,6 +17,13 @@ from lia_system.shared.history_provider import (
 
 
 def test_http_provider_normalizes_valid_payload(monkeypatch) -> None:
+    """A bare host is scheme-qualified and numeric strings are coerced to float.
+
+    The request assertions pin the integration contract: the URL built from a
+    scheme-less base URL, the 30-second default timeout, and the ``start_date`` /
+    ``end_date`` window parameters. The response mixes a float and a numeric
+    string because real APIs return both.
+    """
     calls = []
 
     class Response:
@@ -43,6 +56,12 @@ def test_http_provider_normalizes_valid_payload(monkeypatch) -> None:
 
 
 def test_normalize_history_payload_skips_rows_missing_timestamp_or_value() -> None:
+    """Malformed rows are skipped, not fatal.
+
+    One bad row in an upstream feed should cost one reading rather than the whole
+    history fetch, so a missing value, a missing timestamp and a non-object entry
+    are all dropped while the valid row survives.
+    """
     readings = normalize_history_payload(
         [
             {"timestamp": "2026-06-01 10:00:00", "value": 12.0},
@@ -59,16 +78,32 @@ def test_normalize_history_payload_skips_rows_missing_timestamp_or_value() -> No
 
 
 def test_normalize_history_payload_rejects_non_list_payload() -> None:
+    """A wrong top-level shape raises, unlike a single malformed row.
+
+    Row-level leniency does not extend to the payload's overall shape: an object
+    where a list was expected means the endpoint is wrong, not that one reading is
+    bad.
+    """
     with pytest.raises(ValueError, match="JSON list"):
         normalize_history_payload({"timestamp": "2026-06-01", "temperature": 18.0})
 
 
 def test_normalize_base_url_adds_scheme_and_removes_trailing_slash() -> None:
+    """A scheme is added only when missing, and a trailing slash is stripped.
+
+    Stripping the trailing slash is what stops the leading-slash path template
+    from producing a double slash.
+    """
     assert normalize_base_url("localhost:8989/") == "http://localhost:8989"
     assert normalize_base_url("https://example.test/") == "https://example.test"
 
 
 def test_http_provider_uses_configurable_path_template(monkeypatch) -> None:
+    """A custom path template without a leading slash still builds a valid URL.
+
+    Together with the value/timestamp field settings, this is what lets the
+    provider target an existing API without any code change.
+    """
     calls = []
 
     class Response:
@@ -94,5 +129,6 @@ def test_http_provider_uses_configurable_path_template(monkeypatch) -> None:
 
 
 def test_normalize_path_template_adds_leading_slash() -> None:
+    """A leading slash is added when missing and not duplicated when present."""
     assert normalize_path_template("api/{sensor_id}") == "/api/{sensor_id}"
     assert normalize_path_template("/api/{sensor_id}") == "/api/{sensor_id}"

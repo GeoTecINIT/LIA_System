@@ -1,3 +1,14 @@
+"""Local training on private data, and publication of the resulting update.
+
+This module is where federated learning actually happens on the client side. It
+runs on a worker thread spawned by :class:`lia_system.node.cluster_node.ClusterNode`
+once a cycle's global model has fully arrived, and performs the complete local
+round: reassemble and verify the global weights, load the node's private data,
+fine-tune, save a local inference model, and publish the new weights back.
+
+The node's raw sensor readings never leave the process. Only trained weights and a
+sample count are transmitted.
+"""
 from __future__ import annotations
 
 import logging
@@ -29,6 +40,19 @@ log = logging.getLogger("node")
 
 @dataclass
 class TrainingResult:
+    """Outcome of one local training round, for the node's status message.
+
+    Attributes:
+        num_examples: Training windows used. This becomes the node's FedAvg
+            weight on the server, so it determines how much this node influences
+            the aggregated model.
+        train_loss: Loss at the end of the final local epoch.
+        train_mae: MAE at the end of the final local epoch.
+        total_chunks: Number of chunks the published weight payload was split
+            into.
+        payload_sha256: Digest of the published weight payload.
+    """
+
     num_examples: int
     train_loss: float
     train_mae: float
@@ -37,6 +61,37 @@ class TrainingResult:
 
 
 def train_and_publish_update(client: mqtt.Client, config: NodeConfig, active: ActiveCycle) -> TrainingResult:
+    """Run one local training round and publish the resulting weights.
+
+    The full sequence: verify and load the server's global weights into a locally
+    built model (identical architecture by construction, since both sides call
+    :func:`lia_system.shared.model.build_model`), fine-tune on the node's private
+    data for the server-dictated epochs and batch size, persist the result for
+    local inference, then serialize, chunk and publish the new weights.
+
+    Only ``x_train`` is fitted on; the held-out split is prepared but not
+    evaluated here, so the reported metrics are training metrics.
+
+    The caller is responsible for sending the status message that announces the
+    returned digest and chunk count -- until it does, the server holds the
+    published chunks but cannot reassemble them.
+
+    Args:
+        client: A connected MQTT client.
+        config: Node configuration, supplying the cluster and sensor ids.
+        active: The cycle being processed. Its chunk buffer must already be
+            complete.
+
+    Returns:
+        The :class:`TrainingResult` describing this round.
+
+    Raises:
+        ValueError: If the global payload fails verification, or if the node's
+            local data is unusable (missing database, too few readings). The
+            caller reports these as a ``"skipped"`` cycle rather than an error,
+            since a node with insufficient data is an expected condition.
+        RuntimeError: If publishing the update chunks fails.
+    """
     log.info(
         "Assembling global model for cycle %s chunks=%s expected_sha=%s",
         active.cycle_id,
@@ -69,6 +124,8 @@ def train_and_publish_update(client: mqtt.Client, config: NodeConfig, active: Ac
         active.local_epochs,
         active.batch_size,
     )
+    # Epochs and batch size come from the server's start message, not from local
+    # configuration, so the whole federation trains under identical settings.
     history = model.fit(
         split.x_train,
         split.y_train,
@@ -98,6 +155,8 @@ def train_and_publish_update(client: mqtt.Client, config: NodeConfig, active: Ac
                 qos=MQTT_QOS,
             )
     except Exception as exc:
+        # Re-raised as RuntimeError so the caller reports "error" rather than the
+        # "skipped" it uses for the expected ValueError data conditions.
         log.error("Failed to publish update chunks for cycle %s: %s", active.cycle_id, exc)
         raise RuntimeError(f"Publish failed: {exc}") from exc
 

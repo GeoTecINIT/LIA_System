@@ -1,3 +1,10 @@
+"""Tests for weight serialization and the chunked MQTT transport.
+
+This is the layer that moves a model across the message bus, so the tests focus
+on the properties the protocol depends on: a byte-exact round trip including
+dtypes, correct layer ordering past ten layers, chunk reassembly when chunks
+arrive out of order, and refusal to assemble anything incomplete or corrupted.
+"""
 from __future__ import annotations
 
 import numpy as np
@@ -12,12 +19,13 @@ from lia_system.shared.weights_codec import (
     split_payload,
 )
 
-"""
-Tests para la serialización y deserialización de pesos, así como la división y reensamblaje de payloads en chunks.
-"""
-
 
 def test_serialize_deserialize_roundtrip_preserves_arrays() -> None:
+    """A round trip preserves values, shapes and dtypes exactly.
+
+    Mixed dtypes are used because a silent upcast to ``float64`` would inflate
+    every payload, and a downcast would lose precision in the aggregated model.
+    """
     weights = [
         np.array([[1.0, 2.0], [3.0, 4.0]], dtype=np.float32),
         np.array([5, 6, 7], dtype=np.int64),
@@ -35,6 +43,13 @@ def test_serialize_deserialize_roundtrip_preserves_arrays() -> None:
 
 
 def test_serialize_deserialize_keeps_layer_order_for_more_than_ten_arrays() -> None:
+    """Layer order survives past ten layers, where lexicographic sorting breaks.
+
+    Guards the numeric key sort in :func:`deserialize_weights`: sorting the
+    ``arr_N`` keys as strings would place ``arr_10`` before ``arr_2`` and silently
+    permute the model's layers. The shared GRU has more than ten weight arrays, so
+    this is a live hazard rather than a hypothetical one.
+    """
     weights = [np.array([idx], dtype=np.float32) for idx in range(12)]
 
     restored = deserialize_weights(serialize_weights(weights))
@@ -43,6 +58,11 @@ def test_serialize_deserialize_keeps_layer_order_for_more_than_ten_arrays() -> N
 
 
 def test_payload_info_matches_payload_hash_size_and_chunks() -> None:
+    """The announced digest, size and chunk count describe the real payload.
+
+    26 bytes at 5 bytes per chunk is 6 chunks, exercising the trailing partial
+    chunk. Receivers trust these announced values, so they must be exact.
+    """
     payload = b"abcdefghijklmnopqrstuvwxyz"
 
     info = payload_info(payload, max_chunk_bytes=5)
@@ -53,6 +73,11 @@ def test_payload_info_matches_payload_hash_size_and_chunks() -> None:
 
 
 def test_split_payload_and_chunk_buffer_reassemble_payload_in_order() -> None:
+    """Chunks arriving out of order still reassemble correctly.
+
+    Deliberately added as 2, 0, 3, 1 because MQTT provides no cross-topic ordering
+    guarantee, so out-of-order arrival is the normal case rather than an edge one.
+    """
     payload = b"0123456789abcdef"
     chunks = split_payload(payload, max_chunk_bytes=4)
     buffer = ChunkBuffer()
@@ -65,6 +90,7 @@ def test_split_payload_and_chunk_buffer_reassemble_payload_in_order() -> None:
 
 
 def test_chunk_buffer_rejects_incomplete_payload() -> None:
+    """A missing chunk is detected rather than assembled into truncated weights."""
     buffer = ChunkBuffer()
     buffer.add(0, b"first")
 
@@ -74,6 +100,11 @@ def test_chunk_buffer_rejects_incomplete_payload() -> None:
 
 
 def test_chunk_buffer_rejects_payload_with_wrong_hash() -> None:
+    """Digest verification rejects a corrupted payload.
+
+    The integrity guarantee of the whole transport: without it, corrupted weights
+    would reach FedAvg and poison the global model.
+    """
     payload = b"valid payload"
     buffer = ChunkBuffer()
     buffer.add(0, payload)
@@ -83,9 +114,16 @@ def test_chunk_buffer_rejects_payload_with_wrong_hash() -> None:
 
 
 def test_split_payload_rejects_non_positive_chunk_size() -> None:
+    """A non-positive chunk size raises instead of looping forever."""
     with pytest.raises(ValueError, match="positive"):
         split_payload(b"payload", max_chunk_bytes=0)
 
 
 def test_split_payload_empty_payload_returns_one_empty_chunk() -> None:
+    """An empty payload yields one empty chunk, never zero chunks.
+
+    ``total_chunks == 0`` is the sentinel for "not announced yet" in
+    :meth:`ChunkBuffer.complete`, so an empty payload must still advertise one
+    chunk to remain distinguishable from an unannounced transfer.
+    """
     assert split_payload(b"", max_chunk_bytes=10) == [b""]
