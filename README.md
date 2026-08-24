@@ -40,8 +40,7 @@ git clone https://github.com/GeoTecINIT/LIA_System.git
 cd LIA_System
 pip install -e ".[test]"
 
-# Generate synthetic sensor histories (must happen before compose up:
-# the demo bind-mounts these directories into the client containers).
+# Generate synthetic sensor histories
 python -m lia_system.examples.generate_synthetic_data --output-dir examples/data
 
 # Start a broker, one aggregation server and two federated clients.
