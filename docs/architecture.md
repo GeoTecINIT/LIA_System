@@ -84,28 +84,30 @@ sequenceDiagram
     participant B as Broker
     participant N as Node
 
-    Note over S: new_cycle_id() → "cluster1-20260825T…-a3f9c201"
-    S->>B: start {epochs, batch, sha256, total_chunks}
-    S->>B: model/0 … model/N  (binary chunks)
-    B->>N: (chunks may arrive before start)
-    Note over N: buffer early chunks by cycle id
-    Note over N: assemble → verify SHA-256 → set_weights
-    Note over N: load private SQLite → model.fit()
-    N->>B: update/0 … update/M  (binary chunks)
-    N->>B: status {ok, num_examples, sha256, total_chunks}
-    B->>S: 
-    Note over S: try_finalize_update() → verify → deserialize
+    Note over S: mint cycle id: cluster1-20260825…-a3f9c201
+    S->>B: start — epochs, batch size, sha256, total_chunks
+    S->>B: model/0 … model/N — binary chunks
+    B->>N: deliver start and model chunks
+    Note over N: chunks may precede start, so buffer by cycle id
+    Note over N: assemble, verify SHA-256, set_weights
+    Note over N: load private SQLite, then train locally
+    N->>B: update/0 … update/M — binary chunks
+    N->>B: status — ok, num_examples, sha256, total_chunks
+    B->>S: deliver update chunks and status
+    Note over S: finalize update: verify digest, deserialize
     Note over S: ROUND_TIMEOUT_SEC elapses
     Note over S: partition accepted / skipped / incomplete
-    alt accepted ≥ MIN_CLIENTS
-        Note over S: average_weights() weighted by num_examples
-        Note over S: save .keras + append rounds.jsonl
-        S->>B: aggregated/start + aggregated/model/0…K
-        B->>N: 
+
+    alt accepted >= MIN_CLIENTS
+        Note over S: FedAvg, weighted by num_examples
+        Note over S: save .keras and append rounds.jsonl
+        S->>B: aggregated/start and aggregated/model/0 … K
+        B->>N: deliver aggregated model
         Note over N: save to LOCAL_MODEL_PATH for inference
-    else too few clients
-        Note over S: global model unchanged; cycle still recorded
+    else fewer than MIN_CLIENTS
+        Note over S: global model unchanged, cycle still recorded
     end
+
     Note over S: sleep TRAINING_INTERVAL_MINUTES
 ```
 
